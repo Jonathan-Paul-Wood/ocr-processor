@@ -97,7 +97,10 @@ Complete request examples (including the exact question instructions) are in
 once-per-document account choice and
 [`examples/kev-candidate.request.json`](examples/kev-candidate.request.json) for
 classifying one candidate. Candidate batches repeat the six questions using each
-candidate's ID prefix and share the document pages, context, and chosen account.
+candidate's ID prefix and share only the source pages for candidates in that batch,
+plus context and the chosen account. Source pages are included once per batch;
+smaller retry batches include only their own candidates' pages. Account identification
+still uses all document pages, and local date choices can use the document's statement year.
 
 ## Development and verification
 

@@ -240,3 +240,33 @@ def test_batch_limit_falls_back_without_losing_candidates(transaction_ranker):
     assert [row['amount'] for row in rows] == ['12.34', '25.00']
     assert [row['direction'] for row in rows] == ['outgoing', 'incoming']
     assert len(state['requests']) == 4  # account, rejected batch, two singles
+
+
+@pytest.mark.parametrize('batch_size', [1, 2, 3])
+@pytest.mark.parametrize('reject_batches', [False, True])
+def test_candidate_requests_include_only_their_source_pages(transaction_ranker, batch_size, reject_batches):
+    settings, state = transaction_ranker
+    settings = replace(settings, transaction_batch_size=batch_size)
+    state['reject_batches'] = reject_batches
+    pages = [dict(document=1, page=number, method='embedded', text=text)
+             for number, text in enumerate([
+                 'Statement dated 2026-11-30',
+                 '11/15 Shop 12.34\n11/16 Coffee 5.00',
+                 '11/17 Hotel 90.00',
+                 'Contact us at 212-555-0199',
+             ], 1)]
+    data, _ = extract_transactions(pages, CONTEXT, validate_schema(SCHEMA), settings, time.monotonic() + 10)
+    assert len(data['transactions']) == 3
+    # Statement-year evidence still supplies the date choices even when that
+    # page is not included in a candidate request.
+    assert [row['date'] for row in data['transactions']] == ['2026-11-15', '2026-11-16', '2026-11-17']
+    account_request, *candidate_requests = state['requests']
+    assert set(account_request['questions']) == {'account_id'}
+    assert account_request['state']['pages'] == pages
+    assert candidate_requests
+    for request in candidate_requests:
+        candidates = request['state']['candidates']
+        source_numbers = {candidate['page'] for candidate in candidates}
+        assert request['state']['pages'] == [page for page in pages if page['page'] in source_numbers]
+        assert request['state']['account_id'] == 'checking'
+    assert [row['page'] for row in data['transactions']] == [2, 2, 3]
