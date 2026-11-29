@@ -12,7 +12,7 @@ from .errors import ServiceError, error_context, unexpected_error
 from .extraction import extract
 from .schema import load_json, validate_schema
 from .systemone import infer, validate_questions
-from .transactions import extract_transactions
+from .transactions import candidates, extract_transactions
 
 
 def process(job, directory, settings):
@@ -39,6 +39,17 @@ def process(job, directory, settings):
     with error_context(stage="document_read"):
         pages, warnings = read_documents(job["files"], directory, settings, deadline, job["force_ocr"], progress=progress)
     result = {"pages": pages, "warnings": warnings}
+    if job["mode"] == "extract-candidates":
+        records, counts = [], {}
+        with error_context(stage="candidate_extraction"):
+            for page, text, fields, line in candidates(pages):
+                document = page["document"]
+                counts[document] = counts.get(document, 0) + 1
+                if len(records) >= 500:
+                    raise ServiceError('candidate_limit', 'More than 500 candidate records; split the documents.', 413)
+                records.append(dict(id=f'candidate_{counts[document]:04d}', text=text, fields=fields,
+                                    document=document, page=page['page'], line=line))
+        result["candidates"] = records
     if job["mode"] == "systemone":
         with error_context(stage="systemone_inference"):
             result["data"] = infer(pages, job["questions"], settings, deadline, debug_log=debug)

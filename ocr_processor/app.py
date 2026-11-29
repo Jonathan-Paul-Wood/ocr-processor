@@ -246,6 +246,7 @@ def create_app(settings=None, worker_runner=run_worker):
                 except Exception:
                     debug.emit("logging.capture_failed", g.request_id, stage="api_input")
             allowed_fields = ({"context", "output_format", "force_ocr"} if mode == "transactions" else
+                              {"force_ocr"} if mode == "extract-candidates" else
                               {"questions", "force_ocr"} if mode == "systemone" else {"instructions", "schema", "force_ocr"})
             if set(request.files) - {"documents"} or set(request.form) - allowed_fields:
                 raise ServiceError("invalid_request", "Unknown request fields.", 400,
@@ -329,6 +330,7 @@ def create_app(settings=None, worker_runner=run_worker):
             slot.release()
 
     app.add_url_rule("/v1/text", "text", lambda: handle("text"), methods=["POST"])
+    app.add_url_rule("/v1/extract-candidates", "extract_candidates", lambda: handle("extract-candidates"), methods=["POST"])
     app.add_url_rule("/v1/extract", "extract", lambda: handle("extract"), methods=["POST"])
     app.add_url_rule("/v1/systemone", "systemone", lambda: handle("systemone"), methods=["POST"])
     app.add_url_rule("/v1/transactions", "transactions", lambda: handle("transactions"), methods=["POST"])
