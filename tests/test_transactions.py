@@ -126,7 +126,7 @@ def test_receipt_image_total_is_one_transaction(transaction_ranker, tmp_path, mo
 def test_unknown_values_and_schema_validation(transaction_ranker):
     settings, state = transaction_ranker
     state['unknown'] = True
-    pages = [{'document': 1, 'page': 1, 'method': 'embedded', 'text': 'Unclear receipt'}]
+    pages = [{'document': 1, 'page': 1, 'method': 'embedded', 'text': 'Unclear receipt 12.34'}]
     data, warnings = extract_transactions(pages, CONTEXT, validate_schema(SCHEMA), settings, time.monotonic() + 10)
     assert data['transactions'][0]['amount'] is None
     assert data['transactions'][0]['category_id'] is None
@@ -137,6 +137,16 @@ def test_unknown_values_and_schema_validation(transaction_ranker):
     assert warnings
     with pytest.raises(ServiceError, match='output_format'):
         extract_transactions(pages, CONTEXT, validate_schema({'type': 'object', 'required': ['missing']}), settings, time.monotonic() + 10)
+
+
+def test_non_amount_text_never_reaches_ranker(transaction_ranker):
+    settings, state = transaction_ranker
+    pages = [dict(document=1, page=1, method='embedded',
+                  text='2026-11-15\nPhone 212-555-0199\nUID 123456\n123 Main Street')]
+    data, warnings = extract_transactions(pages, CONTEXT, validate_schema(SCHEMA), settings, time.monotonic() + 10)
+    assert data == {'transactions': []}
+    assert state['requests'] == []
+    assert any('no transaction candidates' in warning for warning in warnings)
 
 
 @pytest.mark.parametrize('payload', [b'junk', b'a,b\n1,2,3\n', b'a,a\n1,2\n', b'a,b\n1,\x00\n'])

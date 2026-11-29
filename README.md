@@ -63,6 +63,13 @@ trimmed lines, while CSV lines count records including the header. Receipts rema
 one page candidate; candidates include summaries/pending rows until Kev classifies
 them. The same 500-candidate limit and document processing limits apply.
 
+PDF/image candidates must also contain a possible numeric transaction amount.
+Standalone integers and decimal amounts qualify; dates, recognizable phone numbers,
+street addresses, labeled identifiers, and digits embedded in words or identifiers
+do not. This filter runs after row/page splitting and preserves the original source
+text and line references. It is a text heuristic; ambiguous standalone numbers may
+still require review. CSV rows are exempt and remain one candidate per data row.
+
 ```sh
 curl --fail-with-body http://127.0.0.1:8081/v1/extract-candidates \
   -H "Authorization: Bearer $OCR_API_KEY" \

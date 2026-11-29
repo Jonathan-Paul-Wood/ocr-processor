@@ -7,10 +7,11 @@ import re
 from jsonschema.exceptions import ValidationError
 
 from .errors import ServiceError
+from .candidate_numbers import has_possible_amount
 from .systemone import infer, validate_questions
 
 
-MONTH = r'(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*'
+MONTH = r'(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)'
 DATE = re.compile(r'\b(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}(?:[-/]\d{2,4})?|'
                   + MONTH + r'\s+\d{1,2}(?:,?\s+\d{4})?|\d{1,2}\s+' + MONTH + r'(?:\s+\d{4})?)(?!\d)', re.I)
 MONEY = re.compile(r'(?<![\w.,])[-+]?\(?[$€£]?\d[\d.,]*[.,]\d{2,8}\)?(?:\s*(?:CR|DR))?(?![\w.,])', re.I)
@@ -96,16 +97,20 @@ def candidates(pages):
                 yield page, json.dumps(fields, ensure_ascii=False), fields, number
             continue
         lines = [line.strip() for line in page['text'].splitlines() if line.strip()]
+        # Split before filtering so rejected rows never join neighboring entries.
         # Dated rows form statement entries; continuation lines stay with their row.
         starts = [i for i, line in enumerate(lines) if DATE.match(line)]
         if len(starts) > 1:
             for index, start in enumerate(starts):
                 end = starts[index + 1] if index + 1 < len(starts) else len(lines)
-                yield page, '\n'.join(lines[start:end]), {}, start + 1
+                text = '\n'.join(lines[start:end])
+                if has_possible_amount(text, DATE):
+                    yield page, text, {}, start + 1
         else:
             # A receipt (including its items/tax/tips) is one candidate. Kev selects
             # the total from observed amounts rather than turning items into payments.
-            yield page, page['text'], {}, 1
+            if has_possible_amount(page['text'], DATE):
+                yield page, page['text'], {}, 1
 
 
 def choice(instructions, criteria):
