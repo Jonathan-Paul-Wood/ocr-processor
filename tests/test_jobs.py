@@ -120,6 +120,38 @@ def test_service_restart_does_not_reuse_jobs(settings):
         second.snapshot(result['submission_id'])
 
 
+def test_retry_reuses_successful_files_and_reprocesses_only_failures(settings):
+    other = PAYLOAD + b'2026-11-16,Other,25.00\n'
+    gate = threading.Event()
+    calls = []
+    def runner(directory, cancelled):
+        payload = (directory / 'document-0').read_bytes()
+        calls.append(payload)
+        if payload == other and calls.count(other) == 1:
+            return dict(status=502, body={'error': {'message': 'Provider rejected request'}})
+        if payload == other:
+            assert gate.wait(5)
+        return dict(status=200, body={'data': {'transactions': []}})
+    store = JobStore(settings, runner)
+    initial = store.submit([PAYLOAD, other], manifest() + manifest(other), CONTEXT, SCHEMA)
+    identity = initial['submission_id']
+    before = wait_ready(store, identity)
+    assert before['jobs'][1]['state'] == 'failed'
+    retry = store.retry(identity)
+    assert retry['jobs'][0]['run_id'] == before['jobs'][0]['run_id']
+    assert retry['jobs'][1]['run_id'] != before['jobs'][1]['run_id']
+    assert [job['run_id'] for job in store.retry(identity)['jobs']] == [job['run_id'] for job in retry['jobs']]
+    gate.set()
+    after = wait_ready(store, identity)
+    assert all(job['state'] == 'succeeded' for job in after['jobs'])
+    assert calls.count(PAYLOAD) == 1 and calls.count(other) == 2
+    store.acknowledge(identity)
+    assert not store.runs
+    with pytest.raises(ServiceError) as exc:
+        store.retry(identity)
+    assert exc.value.status == 404
+
+
 def test_account_rejection_details_survive_background_job(ranker):
     settings, state = ranker
     state.update(status=422, response={'detail': 'state exceeds token limit ranker-secret'})
@@ -142,3 +174,8 @@ def test_account_rejection_details_survive_background_job(ranker):
         assert error['details']['document'] == 1
         if path:
             assert result.json['files'][0]['error'] == error
+    retry_url = '/v1/transaction-jobs/' + identity + '/retry'
+    assert client.post(retry_url).status_code == 401
+    response = client.post(retry_url, headers=headers)
+    assert response.status_code == 202
+    assert response.json['jobs'][0]['run_id'] != result.json['jobs'][0]['run_id']

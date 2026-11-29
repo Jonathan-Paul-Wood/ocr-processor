@@ -195,6 +195,14 @@ The caller must save results before `POST /v1/transaction-jobs/{submission_id}/a
 Acknowledgment is idempotent and releases job data once all attached submissions
 have acknowledged. The original synchronous `/v1/transactions` remains supported.
 
+Before acknowledging a failed submission, callers may explicitly use
+`POST /v1/transaction-jobs/{submission_id}/retry` to queue new runs for failed
+files using retained originals, context and schema. Successful runs are reused.
+The submission ID stays the same; failed run IDs change. Repeating the request
+while the retry is queued/running returns the current snapshot. The response is
+`202` with the standard status envelope. Expired/acknowledged submissions return
+404 and require another upload. Retention is still 24 hours from submission creation.
+
 Jobs run outside the HTTP request in a single processing queue shared with the
 synchronous extraction slot. Restart loses queued/running/unacknowledged jobs.
 Authenticated job requests also clean records older than 24 hours from creation;

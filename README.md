@@ -114,6 +114,13 @@ in its import review response; the UI displays only the short message.
 
 ## Development and verification
 
+Failed background submissions can be retried with
+`POST /v1/transaction-jobs/{submission_id}/retry` before acknowledgment. It returns
+202 with the status envelope, queues failed files from retained originals and
+reuses successful runs. Failed run IDs change; the submission ID stays the same.
+Expired, acknowledged or restart-lost submissions need a fresh upload. Retention
+remains 24 hours from submission creation.
+
 Python 3.11+ and a native Tesseract installation with English trained data are required.
 On Debian/Ubuntu, install `tesseract-ocr tesseract-ocr-eng`. On Windows, install a
 Tesseract build linked by its official documentation and add it to PATH or set

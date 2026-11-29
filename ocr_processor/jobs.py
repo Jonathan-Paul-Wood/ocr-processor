@@ -143,6 +143,25 @@ class JobStore:
                 files.append(dict(job_id=item['job_id'], run_id=item['run_id'], result=deepcopy(run['result']), error=run['error']))
             return dict(**snapshot, files=files), 200
 
+    def retry(self, identity):
+        with self.condition:
+            snapshot = self.snapshot(identity)
+            # Repeated retry requests share the already queued/running attempt.
+            if not snapshot['ready'] or not any(job['state'] == 'failed' for job in snapshot['jobs']):
+                return snapshot
+            original = self.submissions[identity]
+            runs = [self.runs[item['run_id']] for item in original['jobs']]
+            job = json.loads((runs[0]['directory'] / 'job.json').read_text(encoding='utf-8'))
+            payloads = [(run['directory'] / 'document-0').read_bytes() for run in runs]
+            manifest = [dict(job_id=item['job_id'], filename=item['filename']) for item in original['jobs']]
+            replacement = self.submit(payloads, manifest, job['context'], job['schema'], job.get('force_ocr', False))
+            original['jobs'] = self.submissions.pop(replacement['submission_id'])['jobs']
+            referenced = {item['run_id'] for submission in self.submissions.values() for item in submission['jobs']}
+            for run in runs:
+                if run['run_id'] not in referenced:
+                    self._remove(run['run_id'])
+            return self.snapshot(identity)
+
     def acknowledge(self, identity):
         with self.condition:
             if identity in self.acknowledged:
@@ -208,3 +227,7 @@ def register_jobs(app, store, settings):
     @app.post('/v1/transaction-jobs/<identity>/ack')
     def acknowledge_jobs(identity):
         return jsonify(store.acknowledge(identity))
+
+    @app.post('/v1/transaction-jobs/<identity>/retry')
+    def retry_jobs(identity):
+        return jsonify(store.retry(identity)), 202
