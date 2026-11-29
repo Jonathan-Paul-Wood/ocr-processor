@@ -77,7 +77,9 @@ def test_provider_failures(provider, pdf_bytes, schema, content, finish, status,
     response = create_app(settings).test_client().post("/v1/extract", data=upload(pdf_bytes, schema), headers=headers(settings))
     assert response.status_code == 502, response.json
     assert response.json["error"]["code"] == code
-    assert "secret provider error" not in response.text
+    if status >= 300:
+        assert 'secret provider error' in json.dumps(response.json['error']['details']['provider_response'])
+    assert 'secret provider error' not in response.json['error']['message']
 
 
 def test_schema_rejected_before_provider(provider, pdf_bytes, schema):

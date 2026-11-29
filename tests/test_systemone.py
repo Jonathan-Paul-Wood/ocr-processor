@@ -38,6 +38,7 @@ def ranker(settings):
             state["requests"].append((self.path, self.headers.get("Authorization"), body))
             self.send_response(state["status"])
             self.send_header("Content-Type", "application/json")
+            self.send_header("X-Typesafe-Request-ID", "kev-request-123")
             self.end_headers()
             self.wfile.write(state.get("raw", json.dumps(state["response"]).encode()))
 
@@ -105,14 +106,32 @@ def test_systemone_rejects_llm_fields(ranker, pdf_bytes):
 
 
 @pytest.mark.parametrize("status", [302, 401, 422, 429, 503])
-def test_ranker_rejections_are_sanitized(ranker, pdf_bytes, status):
+def test_ranker_rejections_forward_redacted_diagnostics(ranker, pdf_bytes, status):
     settings, state = ranker
     state.update(status=status, response={"detail": "private document ranker-secret"})
     response = post(settings, pdf_bytes)
     assert response.status_code == 502
     assert response.json["error"]["details"]["provider_http_status"] == status
-    assert "private document" not in response.text
+    assert response.json['error']['details']['provider_response'] == {'detail': 'private document [REDACTED]'}
+    assert response.json['error']['message'] == 'SystemOne service rejected the request.'
     assert "ranker-secret" not in response.text
+    assert response.json['error']['details']['provider_typesafe_request_id'] == 'kev-request-123'
+
+
+@pytest.mark.parametrize('raw', [b'plain text failure ranker-secret',
+    b'{"detail":[{"loc":["body","state"],"msg":"invalid"}],"api_key":"other-secret"}',
+    b'x' * 8188 + b'ranker-secret' + b'x' * 10000, b'{"detail":NaN}'])
+def test_provider_diagnostics_are_bounded_and_redacted(ranker, raw):
+    settings, state = ranker
+    state.update(status=422, raw=raw)
+    with pytest.raises(ServiceError) as exc:
+        infer([], QUESTIONS, settings, time.monotonic() + 10)
+    details = exc.value.details
+    encoded = json.dumps(details, allow_nan=False)
+    assert len(encoded) < 18000
+    assert 'ranker-secret' not in encoded and 'other-secret' not in encoded
+    assert details['provider_response_bytes'] == len(raw)
+    assert details['provider_response_truncated'] == (len(raw) > 8192)
 
 
 @pytest.mark.parametrize("raw,code", [(b"invalid", "invalid_inference"), (b"{}", "invalid_inference"),

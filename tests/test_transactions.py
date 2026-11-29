@@ -89,7 +89,8 @@ def test_pdf_actual_worker_uses_systemone_without_llm(transaction_ranker, pdf_by
     row, = response.json['data']['transactions']
     assert row['amount'] == '12.34' and row['date'] == '2026-11-15'
     assert row['source_account_id'] == 'checking' and row['category_id'] == 'food'
-    assert state['requests'][0]['state']['context'] == CONTEXT
+    assert state['requests'][0]['state']['context'] == {'accounts': CONTEXT['accounts']}
+    assert state['requests'][1]['state']['context'] == CONTEXT
     assert 'LLM' not in json.dumps(state['requests'])
     capabilities = create_app(settings).test_client().get('/v1/capabilities', headers={'Authorization': 'Bearer ' + settings.api_key}).json
     assert capabilities['transaction_extraction_configured'] and not capabilities['extraction_configured']

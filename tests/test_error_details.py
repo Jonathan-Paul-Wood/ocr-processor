@@ -88,7 +88,8 @@ def test_provider_rejection_explains_failure(provider, pdf_bytes, schema):
     assert details["provider_error_param"] == "response_format"
     assert details["provider_request_id"] == "req-test123"
     assert details["request_id"] == response.headers["X-Request-ID"]
-    assert "Private document text" not in response.text
+    assert details['provider_response']['error']['message'].startswith('Private document text')
+    assert 'Private document text' not in response.json['error']['message']
 
 
 def test_schema_failure_reports_paths_without_values(provider, pdf_bytes, schema):

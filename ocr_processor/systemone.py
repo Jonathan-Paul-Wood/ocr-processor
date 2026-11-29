@@ -7,7 +7,7 @@ import httpx
 from jsonschema import Draft202012Validator
 
 from .debug_log import body_for_log, exception_causes
-from .errors import ServiceError
+from .errors import ServiceError, provider_diagnostics
 from .schema import load_json
 
 
@@ -97,7 +97,7 @@ def infer(pages, questions, settings, deadline, debug_log=None, state=None, clie
                     duration_ms=round((time.monotonic() - started) * 1000, 3))
                 if response.status_code >= 300:
                     raise ServiceError("provider_error", "SystemOne service rejected the request.", 502,
-                                       details={"stage": "systemone_request", "provider_http_status": response.status_code,
+                                       details={**provider_diagnostics(response, raw, settings), "stage": "systemone_request",
                                                 "hint": "Check SYSTEMONE_API_KEY, SYSTEMONE_MODEL, service readiness, and question/context limits."})
     except httpx.TimeoutException as exc:
         log("error", causes=exception_causes(exc))
@@ -115,5 +115,5 @@ def infer(pages, questions, settings, deadline, debug_log=None, state=None, clie
             raise ValueError()
     except (ValueError, TypeError, RecursionError, OverflowError):
         raise ServiceError("invalid_inference", "SystemOne returned an invalid decision response.", 502,
-                           details={"stage": "systemone_response"}) from None
+                           details={**provider_diagnostics(response, raw, settings), "stage": "systemone_response"}) from None
     return data

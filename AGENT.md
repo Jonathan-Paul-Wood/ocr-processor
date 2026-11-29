@@ -143,7 +143,8 @@ accounts and categories each allow at most 254 entries plus an unknown choice.
 
 Each CSV record is a candidate. Dated text rows and their continuation lines form
 statement candidates; a page without multiple dated rows is a receipt/page candidate.
-Kev identifies the own account once per document using all its pages. Each candidate
+Kev identifies the own account once per document using all its pages and only the
+account context, excluding categories, rules and currency lists. Each candidate
 then uses that account and answers choice questions for posted status, date, amount,
 category, direction and refund. The document account becomes the source for outflows
 and destination for inflows; the other side remains null for the caller to resolve.
@@ -261,7 +262,11 @@ not remote readiness. No provider/model downloads or local inference are added.
 The SystemOne call uses the remaining request processing budget (1,800 seconds by
 default), capped at `SYSTEMONE_TIMEOUT_SECONDS` (600 seconds), with the same worker deadline and 1 MiB upstream response limit. There
 are no redirects or automatic retries. Upstream HTTP rejections become sanitized
-502 errors with `provider_http_status`; timeouts return 504. Invalid response
+502 errors with `provider_http_status` and bounded, credential-redacted upstream
+response diagnostics in `error.details`, even without debug enabled. These details
+include available request IDs, response byte count and a truncation flag; response
+bodies are capped at 8 KiB after redaction. Background jobs preserve the same details.
+The short `error.message` remains suitable for UI display. Timeouts return 504. Invalid response
 envelopes or answers return 502 `invalid_inference`. Decisions still need review.
 With debug enabled, `systemone.request`, `systemone.response`, and `systemone.error`
 events capture traffic alongside OCR/API events; the configured ranker key is redacted,

@@ -6,7 +6,7 @@ import httpx
 from jsonschema.exceptions import ValidationError
 from referencing.exceptions import Unresolvable
 
-from .errors import ServiceError
+from .errors import ServiceError, provider_diagnostics
 from .debug_log import capture_llm_error, capture_llm_response, safe_url
 from .schema import load_json
 
@@ -33,7 +33,7 @@ def provider_details(response, raw, settings):
         413: "Reduce the document text or schema size; the provider rejected the request size.",
         429: "Check provider quota, billing, and rate limits before retrying.",
     }
-    details = {"stage": "model_request", "provider_http_status": status,
+    details = {**provider_diagnostics(response, raw, settings), "stage": "model_request",
                "hint": hints.get(status, "Check the provider's availability and logs using its request ID.")}
 
     def add_identifier(name, value):
@@ -80,7 +80,7 @@ def extract(pages, instructions, schema, validator, settings, deadline, debug_lo
         except Exception:
             debug_log.emit("logging.capture_failed", stage="llm_request")
     try:
-        # No redirects, environment proxies, retries, provider bodies in errors, or unbounded reads.
+        # No redirects, environment proxies, retries, or unbounded reads.
         with httpx.Client(timeout=timeout, trust_env=False) as client:
             with client.stream("POST", settings.llm_base_url + "/chat/completions", headers=headers, json=body) as response:
                 raw = bytearray()

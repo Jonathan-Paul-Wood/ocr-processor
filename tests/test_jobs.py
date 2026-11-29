@@ -12,6 +12,7 @@ from ocr_processor.app import create_app
 from ocr_processor.errors import ServiceError
 from ocr_processor.jobs import JobStore
 from test_transactions import CONTEXT, SCHEMA, transaction_ranker
+from test_systemone import ranker
 
 
 PAYLOAD = b'Date,Description,Amount\n2026-11-15,Market,12.34\n'
@@ -117,3 +118,27 @@ def test_service_restart_does_not_reuse_jobs(settings):
     assert first.instance != second.instance
     with pytest.raises(ServiceError):
         second.snapshot(result['submission_id'])
+
+
+def test_account_rejection_details_survive_background_job(ranker):
+    settings, state = ranker
+    state.update(status=422, response={'detail': 'state exceeds token limit ranker-secret'})
+    app = create_app(settings)
+    client = app.test_client()
+    headers = {'Authorization': 'Bearer ' + settings.api_key}
+    response = client.post('/v1/transaction-jobs', headers=headers, data=dict(
+        documents=(BytesIO(PAYLOAD), 'rows.csv'), manifest=json.dumps(manifest()),
+        context=json.dumps(CONTEXT), output_format=json.dumps(SCHEMA)))
+    assert response.status_code == 202, response.json
+    identity = response.json['submission_id']
+    wait_ready(app.extensions['transaction_jobs'], identity)
+    for path in ('', '/result'):
+        result = client.get('/v1/transaction-jobs/' + identity + path, headers=headers)
+        error = result.json['jobs'][0]['error']
+        assert error['message'] == 'SystemOne service rejected the request.'
+        assert error['details']['provider_response'] == {'detail': 'state exceeds token limit [REDACTED]'}
+        assert error['details']['provider_http_status'] == 422
+        assert error['details']['decision'] == 'document_account'
+        assert error['details']['document'] == 1
+        if path:
+            assert result.json['files'][0]['error'] == error

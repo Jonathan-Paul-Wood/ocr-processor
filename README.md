@@ -100,7 +100,17 @@ classifying one candidate. Candidate batches repeat the six questions using each
 candidate's ID prefix and share only the source pages for candidates in that batch,
 plus context and the chosen account. Source pages are included once per batch;
 smaller retry batches include only their own candidates' pages. Account identification
-still uses all document pages, and local date choices can use the document's statement year.
+uses all document pages and only account context (no categories, rules, or currency
+lists). Local date choices can use the document's statement year.
+
+Provider failures include bounded diagnostics in `error.details`, independent of
+`DEBUG_MODE`: HTTP status, request IDs when available, response body, byte count,
+and a truncation flag. Response bodies are capped at 8 KiB after credential
+redaction. Binary bodies are omitted. The human-readable `error.message` stays
+concise. Account/candidate failures also identify the document and decision stage.
+Background job status and result responses preserve these per-file details, so
+Hoard Counter exposes them in the browser Network tab under `files[].error.details`
+in its import review response; the UI displays only the short message.
 
 ## Development and verification
 

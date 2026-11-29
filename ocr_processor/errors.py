@@ -1,6 +1,33 @@
 from contextlib import contextmanager
+import json
 from pathlib import Path
 import traceback
+
+from .debug_log import body_for_log, redact
+
+
+def provider_diagnostics(response, raw, settings):
+    """Bounded upstream diagnostics for callers, independent of traffic logging."""
+    limit = 8192
+    details = {'provider_http_status': response.status_code,
+               'provider_response_bytes': len(raw)}
+    for header, field in (('x-request-id', 'provider_request_id'),
+                          ('x-typesafe-request-id', 'provider_typesafe_request_id'),
+                          ('content-type', 'provider_content_type'), ('retry-after', 'provider_retry_after')):
+        if response.headers.get(header):
+            details[field] = response.headers[header][:256]
+    secrets = (settings.api_key, settings.llm_api_key, settings.systemone_api_key)
+    # Redact before clipping so a credential straddling the limit cannot leak.
+    cleaned = redact(body_for_log(raw, response.headers.get('content-type', '')), secrets)
+    try:
+        serialized = json.dumps(cleaned, ensure_ascii=False, allow_nan=False).encode('utf-8')
+    except (ValueError, TypeError, RecursionError):
+        cleaned = redact(bytes(raw).decode('utf-8', errors='replace'), secrets)
+        serialized = cleaned.encode('utf-8')
+    truncated = len(serialized) > limit
+    details['provider_response'] = serialized[:limit].decode('utf-8', errors='replace') if truncated else cleaned
+    details['provider_response_truncated'] = truncated
+    return redact(details, secrets)
 
 
 class ServiceError(Exception):
