@@ -93,7 +93,7 @@ def test_pdf_actual_worker_uses_systemone_without_llm(transaction_ranker, pdf_by
     row, = response.json['data']['transactions']
     assert row['amount'] == '12.34' and row['date'] == '2026-11-15'
     assert row['source_account_id'] == 'checking' and row['category_id'] == 'food'
-    assert state['requests'][0]['state']['context'] == {'accounts': CONTEXT['accounts']}
+    assert state['requests'][0]['state']['context'] == {'accounts': CONTEXT['accounts'], 'filename': 'statement.pdf'}
     assert state['requests'][1]['state']['context'] == CONTEXT
     assert 'LLM' not in json.dumps(state['requests'])
     capabilities = create_app(settings).test_client().get('/v1/capabilities', headers={'Authorization': 'Bearer ' + settings.api_key}).json
@@ -292,3 +292,25 @@ def test_candidate_requests_include_only_their_source_pages(transaction_ranker, 
         assert request['state']['pages'] == [page for page in pages if page['page'] in source_numbers]
         assert request['state']['account_id'] == 'checking'
     assert [row['page'] for row in data['transactions']] == [2, 2, 3]
+
+
+@pytest.mark.parametrize('account_id', [None, '', [], 'missing', '__unknown__'])
+def test_selected_account_must_exist(account_id):
+    with pytest.raises(ServiceError, match='account_id'):
+        validate_context({**CONTEXT, 'account_id': account_id})
+
+
+def test_selected_account_skips_identification_for_every_document(transaction_ranker):
+    settings, state = transaction_ranker
+    context = {**CONTEXT, 'account_id': 'checking'}
+    response = upload(settings, b'Date,Description,Amount\n2026-11-15,Market,12.34\n',
+                      context=json.dumps(context))
+    assert response.status_code == 200, response.json
+    assert len(state['requests']) == 1
+    assert 'account_id' not in state['requests'][0]['questions']
+    assert state['requests'][0]['state']['account_id'] == 'checking'
+    pages = [dict(document=i, page=1, method='embedded', text='2026-11-15 Market 12.34') for i in (1, 2)]
+    data, _ = extract_transactions(pages, context, validate_schema(SCHEMA), settings, time.monotonic() + 10)
+    assert {row['document'] for row in data['transactions']} == {1, 2}
+    assert all(row['account_id'] == 'checking' and row['source_account_id'] == 'checking' for row in data['transactions'])
+    assert all('account_id' not in call['questions'] for call in state['requests'])

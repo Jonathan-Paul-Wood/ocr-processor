@@ -15,7 +15,7 @@ from .errors import ServiceError, unexpected_error
 from .schema import load_json, validate_schema
 from .transactions import validate_context
 
-EXTRACTION_VERSION = 'transactions-batched-v1'
+EXTRACTION_VERSION = 'transactions-batched-v2'
 
 
 class JobStore:
@@ -57,15 +57,17 @@ class JobStore:
                 identity = hashlib.sha256(payload).hexdigest()
                 if not isinstance(item, dict) or item.get('job_id') != identity:
                     raise ServiceError('invalid_request', 'File content does not match its job_id.', 400)
-                checked.append((payload, identity, item))
+                filename = str(item.get('filename', 'Document'))[:255]
+                file_fingerprint = hashlib.sha256((fingerprint + ':' + filename).encode()).hexdigest()
+                checked.append((payload, identity, item, file_fingerprint))
             current_bytes = sum(value['input_bytes'] for value in self.runs.values())
-            needed = {identity: len(payload) for payload, identity, _ in checked
-                      if not any(value['job_id'] == identity and value['fingerprint'] == fingerprint and value['state'] != 'failed'
+            needed = {(identity, file_fingerprint): len(payload) for payload, identity, _, file_fingerprint in checked
+                      if not any(value['job_id'] == identity and value['fingerprint'] == file_fingerprint and value['state'] != 'failed'
                                  for value in self.runs.values())}
             if current_bytes + sum(needed.values()) > self.settings.max_upload_bytes * self.settings.max_files:
                 raise ServiceError('busy', 'Temporary file storage is full; retry after completed jobs are acknowledged.', 429)
             submission = dict(id=str(uuid4()), created=time.time(), jobs=[])
-            for payload, identity, item in checked:
+            for payload, identity, item, fingerprint in checked:
                 run = next((value for value in self.runs.values() if value['job_id'] == identity and value['fingerprint'] == fingerprint and value['state'] != 'failed'), None)
                 if run is None:
                     run_id = str(uuid4())
@@ -81,7 +83,8 @@ class JobStore:
                             shutil.copytree(saved, directory / 'inference-results', ignore=shutil.ignore_patterns('*.tmp'))
                     path = directory / 'document-0'
                     path.write_bytes(payload)
-                    job = dict(mode='transactions', files=[str(path)], context=context, schema=schema, force_ocr=force)
+                    job = dict(mode='transactions', files=[str(path)], context=context, schema=schema, force_ocr=force,
+                               filenames=[str(item.get('filename', 'Document'))[:255]])
                     (directory / 'job.json').write_text(json.dumps(job), encoding='utf-8')
                     run = dict(run_id=run_id, job_id=identity, fingerprint=fingerprint, created=time.time(),
                                state='queued', directory=directory, cancelled=threading.Event(), result=None, error=None, input_bytes=len(payload))

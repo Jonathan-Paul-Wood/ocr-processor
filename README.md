@@ -145,3 +145,8 @@ installed in the Linux image. `docker compose build` builds the production targe
 Evaluate real model accuracy separately with redacted statements and receipts before
 using the output for imports. Rebuild images regularly for parser/security updates.
 
+Document imports can optionally select one financial account for every file in an upload.
+The selected account is sent as context.account_id and OCR Processor skips the Kev
+account-identification question. Without a selected account, Kev receives the original
+document filename alongside account choices and document text. Update both Hoard Counter
+and OCR Processor together for this behavior.

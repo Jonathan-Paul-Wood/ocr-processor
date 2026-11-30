@@ -57,7 +57,7 @@ def process(job, directory, settings):
     if job["mode"] == "transactions":
         result["data"], transaction_warnings = extract_transactions(
             pages, job["context"], validator, settings, deadline, debug_log=debug, progress=progress,
-            results_directory=Path(directory) / 'inference-results')
+            results_directory=Path(directory) / 'inference-results', filenames=job.get('filenames'))
         result["warnings"].extend(transaction_warnings)
     if job["mode"] == "extract":
         with error_context(stage="model_extraction"):

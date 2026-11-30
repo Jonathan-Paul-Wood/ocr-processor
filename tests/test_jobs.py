@@ -88,13 +88,15 @@ def test_cleanup_cancels_old_runs_and_removes_unacknowledged_results(settings):
         store.snapshot(result['submission_id'])
 
 
-def test_http_background_job_real_worker_and_ack(transaction_ranker):
+@pytest.mark.parametrize('account_id', [None, 'checking'])
+def test_http_background_job_real_worker_and_ack(transaction_ranker, account_id):
     settings, state = transaction_ranker
     app = create_app(settings)
     client = app.test_client()
     headers = {'Authorization': 'Bearer ' + settings.api_key}
     response = client.post('/v1/transaction-jobs', headers=headers, data=dict(
-        documents=(BytesIO(PAYLOAD), 'rows.csv'), manifest=json.dumps(manifest()), context=json.dumps(CONTEXT), output_format=json.dumps(SCHEMA)))
+        documents=(BytesIO(PAYLOAD), 'rows.csv'), manifest=json.dumps(manifest()),
+        context=json.dumps({**CONTEXT, **({'account_id': account_id} if account_id else {})}), output_format=json.dumps(SCHEMA)))
     assert response.status_code == 202, response.json
     identity = response.json['submission_id']
     store = app.extensions['transaction_jobs']
@@ -104,6 +106,11 @@ def test_http_background_job_real_worker_and_ack(transaction_ranker):
     assert result.json['files'][0]['error'] is None, result.json
     row, = result.json['files'][0]['result']['data']['transactions']
     assert row['amount'] == '12.34'
+    assert row['account_id'] == 'checking'
+    account_requests = [request for request in state['requests'] if 'account_id' in request['questions']]
+    assert len(account_requests) == (0 if account_id else 1)
+    if account_requests:
+        assert account_requests[0]['state']['context']['filename'] == 'rows.csv'
     assert client.get('/v1/transaction-jobs/' + identity).status_code == 401
     assert client.post('/v1/transaction-jobs/' + identity + '/ack', headers=headers).status_code == 200
     assert client.post('/v1/transaction-jobs/' + identity + '/ack', headers=headers).status_code == 200
@@ -229,3 +236,13 @@ def test_retry_preserves_successful_kev_calls(transaction_ranker, fail_calls, re
         store.acknowledge(submission_id)
     assert not store.runs
     assert all(not directory.exists() for directory in directories)
+
+
+def test_filename_and_selected_account_changes_start_new_runs(settings):
+    store = JobStore(settings, lambda *args: dict(status=200, body={}))
+    first = store.submit([PAYLOAD], manifest(), CONTEXT, SCHEMA)
+    renamed = store.submit([PAYLOAD], [{**manifest()[0], 'filename': 'checking.csv'}], CONTEXT, SCHEMA)
+    selected = store.submit([PAYLOAD], manifest(), {**CONTEXT, 'account_id': 'checking'}, SCHEMA)
+    assert len({value['jobs'][0]['run_id'] for value in (first, renamed, selected)}) == 3
+    for value in (first, renamed, selected):
+        wait_ready(store, value['submission_id'])

@@ -321,6 +321,7 @@ def create_app(settings=None, worker_runner=run_worker):
                     job["questions"] = questions
                 if mode == "transactions":
                     job["context"] = context
+                    job["filenames"] = [(upload.filename or "Document")[:255] for upload in uploads]
                 if debug:
                     job["request_id"] = g.request_id
                 (directory / "job.json").write_text(json.dumps(job), encoding="utf-8")
