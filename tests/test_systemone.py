@@ -61,6 +61,29 @@ def post(settings, pdf_bytes, questions=QUESTIONS, **fields):
         data={"documents": (BytesIO(pdf_bytes), "statement.pdf"), "questions": json.dumps(questions), **fields})
 
 
+def test_saved_inference_results_require_matching_inputs(ranker, tmp_path):
+    settings, state = ranker
+
+    def call(questions=QUESTIONS, settings=settings, evidence=None):
+        return infer([], questions, settings, time.monotonic() + 10,
+                     state=evidence, results_directory=tmp_path)
+
+    assert call() == RESPONSE
+    assert call() == RESPONSE
+    assert len(state['requests']) == 1
+    call(evidence={'pages': [], 'account_id': 'changed'})
+    call(settings=replace(settings, systemone_model='different-model'))
+    call(questions={**QUESTIONS, 'urgent': {'type': 'noul', 'instructions': 'Changed question'}})
+    assert len(state['requests']) == 4
+    # Invalid responses must never become reusable successes.
+    state['response'] = {'model': 'kev-test', 'answers': {}}
+    for _ in range(2):
+        with pytest.raises(ServiceError, match='invalid decision'):
+            call(evidence={'pages': [], 'account_id': 'invalid'})
+    assert len(state['requests']) == 6
+    assert len(list(tmp_path.glob('*.json'))) == 4
+
+
 def test_systemone_actual_worker_without_llm(ranker, pdf_bytes):
     settings, state = ranker
     response = post(settings, pdf_bytes)

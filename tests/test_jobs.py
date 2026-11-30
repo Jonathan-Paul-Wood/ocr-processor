@@ -179,3 +179,53 @@ def test_account_rejection_details_survive_background_job(ranker):
     response = client.post(retry_url, headers=headers)
     assert response.status_code == 202
     assert response.json['jobs'][0]['run_id'] != result.json['jobs'][0]['run_id']
+
+
+@pytest.mark.parametrize('fail_calls', [{1}, {2, 3}, {3}])
+@pytest.mark.parametrize('reupload', [False, True])
+def test_retry_preserves_successful_kev_calls(transaction_ranker, fail_calls, reupload):
+    settings, state = transaction_ranker
+    settings = replace(settings, transaction_batch_size=1)
+    state['fail_calls'] = fail_calls
+    payload = PAYLOAD + b'2026-11-16,Payment,25.00\n'
+    app = create_app(settings)
+    client = app.test_client()
+    headers = {'Authorization': 'Bearer ' + settings.api_key}
+    store = app.extensions['transaction_jobs']
+
+    def submit():
+        response = client.post('/v1/transaction-jobs', headers=headers, data=dict(
+            documents=(BytesIO(payload), 'rows.csv'), manifest=json.dumps(manifest(payload)),
+            context=json.dumps(CONTEXT), output_format=json.dumps(SCHEMA)))
+        assert response.status_code == 202, response.json
+        return response.json['submission_id']
+
+    identity = submit()
+    identities = [identity]
+    for _ in range(len(fail_calls)):
+        before = wait_ready(store, identity)
+        assert before['jobs'][0]['state'] == 'failed'
+        if reupload:
+            identity = submit()
+            identities.append(identity)
+        else:
+            response = client.post('/v1/transaction-jobs/' + identity + '/retry', headers=headers)
+            assert response.status_code == 202, response.json
+            assert response.json['jobs'][0]['run_id'] != before['jobs'][0]['run_id']
+
+    after = wait_ready(store, identity)
+    assert after['jobs'][0]['state'] == 'succeeded', after
+    result = store.result(identity)[0]['files'][0]['result']
+    rows = result['data']['transactions']
+    assert [row['amount'] for row in rows] == ['12.34', '25.00']
+    assert [row['source_account_id'] for row in rows] == ['checking', None]
+    assert [row['destination_account_id'] for row in rows] == [None, 'checking']
+    assert len(state['requests']) == 3 + len(fail_calls)
+    successful = [request for number, request in enumerate(state['requests'], 1) if number not in fail_calls]
+    assert [list(request['questions'])[0] for request in successful] == [
+        'account_id', 'candidate_0001.record_type', 'candidate_0002.record_type']
+    directories = [run['directory'] for run in store.runs.values()]
+    for submission_id in identities:
+        store.acknowledge(submission_id)
+    assert not store.runs
+    assert all(not directory.exists() for directory in directories)

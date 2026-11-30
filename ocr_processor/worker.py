@@ -56,7 +56,8 @@ def process(job, directory, settings):
         result["warnings"].append("Machine decisions require review; confidence does not establish factual accuracy.")
     if job["mode"] == "transactions":
         result["data"], transaction_warnings = extract_transactions(
-            pages, job["context"], validator, settings, deadline, debug_log=debug, progress=progress)
+            pages, job["context"], validator, settings, deadline, debug_log=debug, progress=progress,
+            results_directory=Path(directory) / 'inference-results')
         result["warnings"].extend(transaction_warnings)
     if job["mode"] == "extract":
         with error_context(stage="model_extraction"):

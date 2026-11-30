@@ -1,6 +1,9 @@
 """OCR text adapter for rank-categorizer's typed decision API."""
+import hashlib
 import json
 import math
+import os
+from pathlib import Path
 import time
 
 import httpx
@@ -63,7 +66,7 @@ def _valid_response(data, questions):
     return True
 
 
-def infer(pages, questions, settings, deadline, debug_log=None, state=None, client=None):
+def infer(pages, questions, settings, deadline, debug_log=None, state=None, client=None, results_directory=None):
     url = settings.systemone_base_url + "/v1/systemone"
     body = {"model": settings.systemone_model, "state": state if state is not None else {"pages": pages}, "questions": questions}
     headers = {"Authorization": f"Bearer {settings.systemone_api_key}"} if settings.systemone_api_key else {}
@@ -79,6 +82,19 @@ def infer(pages, questions, settings, deadline, debug_log=None, state=None, clie
                 debug_log.emit("systemone." + event, **fields)
             except Exception:
                 pass
+
+    saved = None
+    if results_directory is not None:
+        key = hashlib.sha256(json.dumps([url, body], sort_keys=True, allow_nan=False).encode()).hexdigest()
+        saved = Path(results_directory) / (key + '.json')
+        try:
+            data = load_json(saved.read_text(encoding='utf-8'))
+            json.dumps(data, allow_nan=False)
+            if _valid_response(data, questions):
+                log("reused", result_id=key)
+                return data
+        except (OSError, ValueError, TypeError, RecursionError, OverflowError):
+            pass
 
     log("request", method="POST", url=url, headers=headers, body=body, timeout_seconds=round(remaining, 3))
     try:
@@ -116,4 +132,9 @@ def infer(pages, questions, settings, deadline, debug_log=None, state=None, clie
     except (ValueError, TypeError, RecursionError, OverflowError):
         raise ServiceError("invalid_inference", "SystemOne returned an invalid decision response.", 502,
                            details={**provider_diagnostics(response, raw, settings), "stage": "systemone_response"}) from None
+    if saved is not None:
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        temporary = saved.with_suffix('.tmp')
+        temporary.write_text(json.dumps(data, allow_nan=False), encoding='utf-8')
+        os.replace(temporary, saved)
     return data

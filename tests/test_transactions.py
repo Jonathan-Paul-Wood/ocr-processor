@@ -38,6 +38,10 @@ def transaction_ranker(settings):
         def do_POST(self):
             request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             state['requests'].append(request)
+            if len(state['requests']) in state.get('fail_calls', set()):
+                self.send_response(503)
+                self.end_headers()
+                return
             answers = {}
             candidates = {value['id']: value for value in request['state'].get('candidates', [])}
             if state.get('reject_batches') and len(candidates) > 1:
@@ -241,6 +245,23 @@ def test_batch_limit_falls_back_without_losing_candidates(transaction_ranker):
     assert [row['amount'] for row in rows] == ['12.34', '25.00']
     assert [row['direction'] for row in rows] == ['outgoing', 'incoming']
     assert len(state['requests']) == 4  # account, rejected batch, two singles
+
+
+def test_retry_reuses_successful_split_batches(transaction_ranker, tmp_path):
+    settings, state = transaction_ranker
+    state.update(reject_batches=True, fail_calls={4})
+    path = tmp_path / 'rows.csv'
+    path.write_bytes(b'Date,Description,Amount\n2026-11-15,Market,12.34\n2026-11-16,Payment,25.00\n')
+    job = dict(mode='transactions', files=[str(path)], context=CONTEXT, schema=SCHEMA, force_ocr=False)
+    with pytest.raises(ServiceError):
+        process(job, tmp_path, settings)
+    result = process(job, tmp_path, settings)
+    assert [row['amount'] for row in result['data']['transactions']] == ['12.34', '25.00']
+    assert len(state['requests']) == 6
+    assert sum('account_id' in request['questions'] for request in state['requests']) == 1
+    singles = [request['state']['candidates'][0]['id'] for request in state['requests']
+               if len(request['state'].get('candidates', [])) == 1]
+    assert singles == ['candidate_0001', 'candidate_0002', 'candidate_0002']
 
 
 @pytest.mark.parametrize('batch_size', [1, 2, 3])

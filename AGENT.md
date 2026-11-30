@@ -198,6 +198,11 @@ have acknowledged. The original synchronous `/v1/transactions` remains supported
 Before acknowledging a failed submission, callers may explicitly use
 `POST /v1/transaction-jobs/{submission_id}/retry` to queue new runs for failed
 files using retained originals, context and schema. Successful runs are reused.
+Validated Kev responses are saved after each successful call. Retries and matching
+reuploads reuse document-account decisions and completed candidate batches, including
+successful split batches; only missing or failed calls go to Kev again. Saved responses
+require matching endpoint, model, questions and evidence. They share the job's temporary
+retention and are removed on acknowledgment/expiry; service restart still loses them.
 The submission ID stays the same; failed run IDs change. Repeating the request
 while the retry is queued/running returns the current snapshot. The response is
 `202` with the standard status envelope. Expired/acknowledged submissions return

@@ -71,6 +71,14 @@ class JobStore:
                     run_id = str(uuid4())
                     directory = Path(self.root.name) / run_id
                     directory.mkdir()
+                    # Retain validated calls across retry runs, including reuploads.
+                    previous = next((value for value in reversed(list(self.runs.values()))
+                                     if value['job_id'] == identity and value['fingerprint'] == fingerprint
+                                     and value['state'] == 'failed'), None)
+                    if previous is not None:
+                        saved = previous['directory'] / 'inference-results'
+                        if saved.is_dir():
+                            shutil.copytree(saved, directory / 'inference-results', ignore=shutil.ignore_patterns('*.tmp'))
                     path = directory / 'document-0'
                     path.write_bytes(payload)
                     job = dict(mode='transactions', files=[str(path)], context=context, schema=schema, force_ocr=force)
