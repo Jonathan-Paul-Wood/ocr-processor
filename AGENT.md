@@ -146,10 +146,13 @@ statement candidates; a page without multiple dated rows is a receipt/page candi
 Kev identifies the own account once per document using all its pages and only the
 account context, excluding categories, rules and currency lists. Each candidate
 then uses that account and answers choice questions for posted status, date, amount,
-category, direction and refund in separate calls, one question per request. Rules and
-currency lists are never sent; category options appear only in the category question
-and selected account details only in the direction decision. The document account becomes the source for outflows
-and destination for inflows; the other side remains null for the caller to resolve.
+category, direction, counterparty account and refund in separate calls, one question
+per request. Rules and currency lists are never sent; category options appear only in the category question
+and selected account details only in direction and counterparty decisions. Immediately
+after direction, a counterparty question receives the document account, direction,
+transaction evidence and other account options. The document account becomes the
+source for outflows and destination for inflows; the counterparty fills the other side
+when supported by evidence, otherwise it remains null.
 An unknown direction leaves both sides null. Dates/amounts are restricted to observed
 candidates; ambiguous values can remain null. Receipt items are kept together and Kev
 selects the final paid total. Summary/pending entries can be excluded by Kev.

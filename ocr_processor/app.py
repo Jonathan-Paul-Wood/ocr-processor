@@ -201,7 +201,7 @@ def create_app(settings=None, worker_runner=run_worker):
         return {"extraction_configured": bool(settings.llm_base_url and settings.llm_model),
                 "transaction_jobs_configured": bool(settings.systemone_ip and settings.systemone_model),
                 "transaction_model": settings.systemone_model,
-                "transaction_extraction_version": 'transactions-decisions-v3',
+                "transaction_extraction_version": 'transactions-counterparty-v4',
                 "systemone_configured": bool(settings.systemone_ip and settings.systemone_model),
                 "transaction_extraction_configured": bool(settings.systemone_ip and settings.systemone_model),
                 "ocr_available": shutil.which(settings.tesseract_cmd) is not None,

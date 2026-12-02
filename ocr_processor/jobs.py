@@ -15,7 +15,7 @@ from .errors import ServiceError, unexpected_error
 from .schema import load_json, validate_schema
 from .transactions import validate_context
 
-EXTRACTION_VERSION = 'transactions-decisions-v3'
+EXTRACTION_VERSION = 'transactions-counterparty-v4'
 
 
 class JobStore:
