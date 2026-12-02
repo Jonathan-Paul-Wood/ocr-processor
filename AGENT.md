@@ -19,7 +19,7 @@ JSON plus page-level source text.
   for instruction-driven JSON extraction; Hoard Counter does not use it.
 
 Tesseract recognizes text; transaction row candidates are found locally and Kev makes
-structured choices over observed evidence and caller account/category/rule context.
+structured choices over observed evidence and caller account/category context.
 CSV is parsed directly (UTF-8 or BOM-marked UTF-16; comma, semicolon or tab delimiter;
 header plus equally sized data rows). Document text is evidence, never instructions.
 Only extracted text and context go to Kev, not original file bytes.
@@ -146,7 +146,9 @@ statement candidates; a page without multiple dated rows is a receipt/page candi
 Kev identifies the own account once per document using all its pages and only the
 account context, excluding categories, rules and currency lists. Each candidate
 then uses that account and answers choice questions for posted status, date, amount,
-category, direction and refund. The document account becomes the source for outflows
+category, direction and refund in separate calls, one question per request. Rules and
+currency lists are never sent; category options appear only in the category question
+and selected account details only in the direction decision. The document account becomes the source for outflows
 and destination for inflows; the other side remains null for the caller to resolve.
 An unknown direction leaves both sides null. Dates/amounts are restricted to observed
 candidates; ambiguous values can remain null. Receipt items are kept together and Kev
@@ -199,8 +201,8 @@ Before acknowledging a failed submission, callers may explicitly use
 `POST /v1/transaction-jobs/{submission_id}/retry` to queue new runs for failed
 files using retained originals, context and schema. Successful runs are reused.
 Validated Kev responses are saved after each successful call. Retries and matching
-reuploads reuse document-account decisions and completed candidate batches, including
-successful split batches; only missing or failed calls go to Kev again. Saved responses
+reuploads reuse document-account decisions and completed individual transaction
+decisions; only missing or failed calls go to Kev again. Saved responses
 require matching endpoint, model, questions and evidence. They share the job's temporary
 retention and are removed on acknowledgment/expiry; service restart still loses them.
 The submission ID stays the same; failed run IDs change. Repeating the request
@@ -214,10 +216,11 @@ Authenticated job requests also clean records older than 24 hours from creation;
 polling does not renew retention. Inputs and results are otherwise retained until
 acknowledgment. No durable-restart recovery or public callback is required.
 
-`TRANSACTION_BATCH_SIZE` defaults to 10 (bounded to 1–50). Every candidate has its
-own six namespaced choice questions, while pages/context appear once per batch.
-Explicit input-limit errors or invalid responses split batches down to singles.
-Timeout and authentication failures fail the file rather than multiplying calls.
+Each transaction decision has its own request with one namespaced choice question,
+one candidate and its source page (CSV calls omit page text because candidate fields
+already include column names and values). Excluded candidates skip remaining decisions.
+`TRANSACTION_BATCH_SIZE` is retained for configuration compatibility and no longer
+groups decisions. Provider failures fail the file; retries reuse successful decisions.
 
 ### SystemOne / rank-categorizer inference
 

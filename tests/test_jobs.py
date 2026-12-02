@@ -227,10 +227,11 @@ def test_retry_preserves_successful_kev_calls(transaction_ranker, fail_calls, re
     assert [row['amount'] for row in rows] == ['12.34', '25.00']
     assert [row['source_account_id'] for row in rows] == ['checking', None]
     assert [row['destination_account_id'] for row in rows] == [None, 'checking']
-    assert len(state['requests']) == 3 + len(fail_calls)
+    assert len(state['requests']) == 13 + len(fail_calls)
     successful = [request for number, request in enumerate(state['requests'], 1) if number not in fail_calls]
     assert [list(request['questions'])[0] for request in successful] == [
-        'account_id', 'candidate_0001.record_type', 'candidate_0002.record_type']
+        'account_id', *[f'candidate_{index:04d}.{name}' for index in (1, 2)
+                        for name in ('record_type', 'direction', 'date', 'amount', 'category_id', 'refund')]]
     directories = [run['directory'] for run in store.runs.values()]
     for submission_id in identities:
         store.acknowledge(submission_id)

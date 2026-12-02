@@ -25,6 +25,7 @@ class Settings:
     systemone_port: int = 8009
     systemone_api_key: str = ""
     systemone_model: str = "kev-latest"
+    # Retained for configuration compatibility; each decision now has its own call.
     transaction_batch_size: int = 10
 
     @property

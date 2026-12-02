@@ -94,7 +94,8 @@ def test_pdf_actual_worker_uses_systemone_without_llm(transaction_ranker, pdf_by
     assert row['amount'] == '12.34' and row['date'] == '2026-11-15'
     assert row['source_account_id'] == 'checking' and row['category_id'] == 'food'
     assert state['requests'][0]['state']['context'] == {'accounts': CONTEXT['accounts'], 'filename': 'statement.pdf'}
-    assert state['requests'][1]['state']['context'] == CONTEXT
+    assert len(state['requests']) == 7
+    assert all(len(request['questions']) == 1 for request in state['requests'])
     assert 'LLM' not in json.dumps(state['requests'])
     capabilities = create_app(settings).test_client().get('/v1/capabilities', headers={'Authorization': 'Bearer ' + settings.api_key}).json
     assert capabilities['transaction_extraction_configured'] and not capabilities['extraction_configured']
@@ -106,7 +107,7 @@ def test_csv_rows_mirrored_and_summary_preserved_until_decision(transaction_rank
     response = upload(settings, content, 'transactions.csv')
     assert response.status_code == 200, response.json
     rows = response.json['data']['transactions']
-    assert len(rows) == 2 and len(state['requests']) == 2
+    assert len(rows) == 2 and len(state['requests']) == 14
     assert rows[0]['description'] == 'Market, shop'
     assert rows[0]['amount'] == rows[1]['amount'] == '12.34'
     assert rows[0]['source_account_id'] == 'checking' and rows[0]['destination_account_id'] is None
@@ -115,6 +116,9 @@ def test_csv_rows_mirrored_and_summary_preserved_until_decision(transaction_rank
     assert all('currency' not in request['questions'] for request in state['requests'])
     assert all(not {'source_account_id', 'destination_account_id'} & request['questions'].keys() for request in state['requests'])
     assert response.json['pages'][0]['method'] == 'csv'
+    for request in state['requests'][1:]:
+        assert 'text' not in request['state']['pages'][0]
+        assert len(request['state']['candidates']) == 1
 
 
 def test_receipt_image_total_is_one_transaction(transaction_ranker, tmp_path, monkeypatch):
@@ -214,7 +218,9 @@ def test_systemone_timeout_uses_call_limit_and_remaining_batch_budget(transactio
         extract_transactions(pages, CONTEXT, validate_schema(SCHEMA), settings, time.monotonic() + remaining)
     assert timeouts[0] == 600
     assert timeouts[1] == 600
-    assert all(0 < value <= 10 for value in timeouts[2:])
+    assert len(timeouts) == 14
+    assert all(value == 600 for value in timeouts[:7])
+    assert all(0 < value <= 10 for value in timeouts[7:])
 
 
 def test_account_selected_once_across_pages_and_separately_per_document(transaction_ranker):
@@ -236,32 +242,35 @@ def test_account_selected_once_across_pages_and_separately_per_document(transact
     assert all('currency' not in request['questions'] for request in state['requests'])
 
 
-def test_batch_limit_falls_back_without_losing_candidates(transaction_ranker):
+def test_decisions_are_single_requests_and_exclusions_skip_remaining_calls(transaction_ranker):
     settings, state = transaction_ranker
     state['reject_batches'] = True
-    response = upload(settings, b'Date,Description,Amount\n2026-11-15,Market,12.34\n2026-11-16,Payment,25.00\n', 'rows.csv')
+    response = upload(settings, b'Date,Description,Amount\n2026-11-15,Market,12.34\n2026-11-16,Payment,25.00\n2026-11-01,Opening balance,999.00\n', 'rows.csv')
     assert response.status_code == 200, response.json
     rows = response.json['data']['transactions']
     assert [row['amount'] for row in rows] == ['12.34', '25.00']
     assert [row['direction'] for row in rows] == ['outgoing', 'incoming']
-    assert len(state['requests']) == 4  # account, rejected batch, two singles
+    assert len(state['requests']) == 14
+    assert all(len(request['questions']) == 1 for request in state['requests'])
+    assert list(state['requests'][-1]['questions']) == ['candidate_0003.record_type']
 
 
-def test_retry_reuses_successful_split_batches(transaction_ranker, tmp_path):
+def test_retry_reuses_successful_decisions(transaction_ranker, tmp_path):
     settings, state = transaction_ranker
-    state.update(reject_batches=True, fail_calls={4})
+    state['fail_calls'] = {5}
     path = tmp_path / 'rows.csv'
     path.write_bytes(b'Date,Description,Amount\n2026-11-15,Market,12.34\n2026-11-16,Payment,25.00\n')
     job = dict(mode='transactions', files=[str(path)], context=CONTEXT, schema=SCHEMA, force_ocr=False)
-    with pytest.raises(ServiceError):
+    with pytest.raises(ServiceError) as exc:
         process(job, tmp_path, settings)
+    assert exc.value.details['decision'] == 'amount'
     result = process(job, tmp_path, settings)
     assert [row['amount'] for row in result['data']['transactions']] == ['12.34', '25.00']
-    assert len(state['requests']) == 6
-    assert sum('account_id' in request['questions'] for request in state['requests']) == 1
-    singles = [request['state']['candidates'][0]['id'] for request in state['requests']
-               if len(request['state'].get('candidates', [])) == 1]
-    assert singles == ['candidate_0001', 'candidate_0002', 'candidate_0002']
+    assert len(state['requests']) == 14
+    keys = [next(iter(request['questions'])) for request in state['requests']]
+    assert keys.count('account_id') == 1
+    assert keys.count('candidate_0001.date') == 1
+    assert keys.count('candidate_0001.amount') == 2
 
 
 @pytest.mark.parametrize('batch_size', [1, 2, 3])
@@ -290,7 +299,13 @@ def test_candidate_requests_include_only_their_source_pages(transaction_ranker, 
         candidates = request['state']['candidates']
         source_numbers = {candidate['page'] for candidate in candidates}
         assert request['state']['pages'] == [page for page in pages if page['page'] in source_numbers]
-        assert request['state']['account_id'] == 'checking'
+        name = next(iter(request['questions'])).split('.', 1)[1]
+        if name == 'direction':
+            assert request['state']['account_id'] == 'checking'
+            assert request['state']['account'] == CONTEXT['accounts'][0]
+        else:
+            assert 'account_id' not in request['state']
+            assert 'account' not in request['state']
     assert [row['page'] for row in data['transactions']] == [2, 2, 3]
 
 
@@ -306,11 +321,35 @@ def test_selected_account_skips_identification_for_every_document(transaction_ra
     response = upload(settings, b'Date,Description,Amount\n2026-11-15,Market,12.34\n',
                       context=json.dumps(context))
     assert response.status_code == 200, response.json
-    assert len(state['requests']) == 1
-    assert 'account_id' not in state['requests'][0]['questions']
-    assert state['requests'][0]['state']['account_id'] == 'checking'
+    assert len(state['requests']) == 6
+    assert all('account_id' not in request['questions'] for request in state['requests'])
+    assert state['requests'][1]['state']['account_id'] == 'checking'
     pages = [dict(document=i, page=1, method='embedded', text='2026-11-15 Market 12.34') for i in (1, 2)]
     data, _ = extract_transactions(pages, context, validate_schema(SCHEMA), settings, time.monotonic() + 10)
     assert {row['document'] for row in data['transactions']} == {1, 2}
     assert all(row['account_id'] == 'checking' and row['source_account_id'] == 'checking' for row in data['transactions'])
     assert all('account_id' not in call['questions'] for call in state['requests'])
+
+
+def test_only_decision_specific_choices_and_context_are_sent(transaction_ranker):
+    settings, state = transaction_ranker
+    context = {**CONTEXT, 'accounts': CONTEXT['accounts'] + [{'id': 'savings', 'name': 'Private savings'}]}
+    pages = [dict(document=1, page=1, method='embedded', text='2026-11-15 Market USD 12.34')]
+    extract_transactions(pages, context, validate_schema(SCHEMA), settings, time.monotonic() + 10)
+    for request in state['requests']:
+        serialized = json.dumps(request)
+        assert 'rules' not in serialized and 'Markets' not in serialized
+        assert 'currencies' not in serialized
+        assert len(request['questions']) == 1
+        key, question = next(iter(request['questions'].items()))
+        if key == 'account_id':
+            continue
+        assert 'context' not in request['state']
+        assert 'savings' not in serialized
+        assert len(request['state']['candidates']) == 1
+        assert ('Groceries' in serialized) == key.endswith('.category_id')
+        assert ('Daily purchases' in serialized) == key.endswith('.direction')
+        if key.endswith('.date'):
+            assert set(question['criteria']) == {'__unknown__', '2026-11-15'}
+        elif key.endswith('.amount'):
+            assert set(question['criteria']) == {'__unknown__', '12.34'}
