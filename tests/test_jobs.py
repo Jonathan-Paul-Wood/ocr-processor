@@ -89,13 +89,14 @@ def test_cleanup_cancels_old_runs_and_removes_unacknowledged_results(settings):
 
 
 @pytest.mark.parametrize('account_id', [None, 'checking'])
-def test_http_background_job_real_worker_and_ack(transaction_ranker, account_id):
+@pytest.mark.parametrize('filename', ['rows.csv', 'rows-sanitized.csv'])
+def test_http_background_job_real_worker_and_ack(transaction_ranker, account_id, filename):
     settings, state = transaction_ranker
     app = create_app(settings)
     client = app.test_client()
     headers = {'Authorization': 'Bearer ' + settings.api_key}
     response = client.post('/v1/transaction-jobs', headers=headers, data=dict(
-        documents=(BytesIO(PAYLOAD), 'rows.csv'), manifest=json.dumps(manifest()),
+        documents=(BytesIO(PAYLOAD), filename), manifest=json.dumps([{**manifest()[0], 'filename': filename}]),
         context=json.dumps({**CONTEXT, **({'account_id': account_id} if account_id else {})}), output_format=json.dumps(SCHEMA)))
     assert response.status_code == 202, response.json
     identity = response.json['submission_id']
@@ -110,7 +111,10 @@ def test_http_background_job_real_worker_and_ack(transaction_ranker, account_id)
     account_requests = [request for request in state['requests'] if 'account_id' in request['questions']]
     assert len(account_requests) == (0 if account_id else 1)
     if account_requests:
-        assert account_requests[0]['state']['context']['filename'] == 'rows.csv'
+        assert account_requests[0]['state']['context']['filename'] == filename
+    questions = {next(iter(call['questions'])) for call in state['requests']}
+    assert ('candidate_0001.date' not in questions) == ('sanitized' in filename)
+    assert ('candidate_0001.amount' not in questions) == ('sanitized' in filename)
     assert client.get('/v1/transaction-jobs/' + identity).status_code == 401
     assert client.post('/v1/transaction-jobs/' + identity + '/ack', headers=headers).status_code == 200
     assert client.post('/v1/transaction-jobs/' + identity + '/ack', headers=headers).status_code == 200

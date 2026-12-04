@@ -70,6 +70,13 @@ do not. This filter runs after row/page splitting and preserves the original sou
 text and line references. It is a text heuristic; ambiguous standalone numbers may
 still require review. CSV rows are exempt and remain one candidate per data row.
 
+For CSV documents whose filename contains `sanitized` (case insensitive) and whose
+header includes exactly named `Date`, `Description`, and `Amount` columns, transaction
+extraction reads these fields directly. Unambiguous dates are normalized to ISO
+dates and amounts to positive decimal strings. Invalid or ambiguous date/amount
+cells use the usual SystemOne question for that field. Description already uses CSV
+text without a model question. Other transaction decisions still use SystemOne.
+
 ```sh
 curl --fail-with-body http://127.0.0.1:8081/v1/extract-candidates \
   -H "Authorization: Bearer $OCR_API_KEY" \

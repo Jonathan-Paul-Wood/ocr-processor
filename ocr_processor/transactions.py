@@ -123,6 +123,20 @@ def choice(instructions, criteria):
             'criteria': {UNKNOWN: 'Unknown or unsupported by evidence', **criteria}}
 
 
+def sanitized_csv_values(fields, filename):
+    if 'sanitized' not in filename.casefold() or not {'Date', 'Description', 'Amount'} <= fields.keys():
+        return {}
+    values = {'description': fields['Description']}
+    # Only normalize evidence from the named cells, never other columns or rows.
+    date_choices = dates(fields['Date'], fields['Date'])
+    amount_choices = amounts('', {'Amount': fields['Amount']})
+    if len(date_choices) == 1:
+        values['date'] = next(iter(date_choices))
+    if len(amount_choices) == 1:
+        values['amount'] = next(iter(amount_choices))
+    return values
+
+
 def extract_transactions(pages, context, validator, settings, deadline, debug_log=None, progress=None, results_directory=None, filenames=None):
     import httpx
     validate_context(context)
@@ -137,6 +151,7 @@ def extract_transactions(pages, context, validator, settings, deadline, debug_lo
     report = progress or (lambda *args: None)
     with httpx.Client(trust_env=False) as client:
         for document, document_pages in grouped.items():
+            filename = filenames[document - 1] if filenames and document <= len(filenames) else ''
             report('extracting_transactions', 0, len(document_pages))
             evidence = '\n'.join(p['text'] for p in document_pages)
             records = []
@@ -168,16 +183,17 @@ def extract_transactions(pages, context, validator, settings, deadline, debug_lo
             for index, (page, text, fields, line) in enumerate(records, 1):
                 identity = f'candidate_{index:04d}'
                 candidate = dict(id=identity, text=text, fields=fields, document=document, page=page['page'], line=line)
+                direct = sanitized_csv_values(fields, filename) if page['method'] == 'csv' else {}
                 row_questions = {
                     'record_type': choice('Is this candidate an actual posted transaction or a receipt payment? Exclude balances, totals of statements, pending entries and summaries. Receipt purchase totals count as one payment.', {'transaction': 'One posted transaction/payment', 'exclude': 'Summary, balance, pending entry or other non-transaction'}),
                     'direction': choice('Is money incoming to or outgoing from the document own financial account? A credit card purchase is outgoing, a credit card payment is incoming.', {'incoming': 'Money incoming', 'outgoing': 'Money outgoing'}),
                     'counterparty_account_id': choice('Select the other account this transaction exchanges money with. For outgoing transactions this is the destination; for incoming transactions this is the source. Use the document account, selected direction and transaction evidence. Never select the document account itself. Choose __unknown__ if the direction is unknown or no supplied account is supported by evidence.', {key: value for key, value in accounts.items() if key != account}),
-                    'date': choice('Select the transaction date supported by this document, including its date convention and statement year.', dates(text, evidence)),
-                    'amount': choice('Select the positive transaction amount, not a running balance. For receipts select the final paid total including tax/tip, not an item or subtotal.', amounts(text, fields)),
+                    **({'date': choice('Select the transaction date supported by this document, including its date convention and statement year.', dates(text, evidence))} if 'date' not in direct else {}),
+                    **({'amount': choice('Select the positive transaction amount, not a running balance. For receipts select the final paid total including tax/tip, not an item or subtotal.', amounts(text, fields))} if 'amount' not in direct else {}),
                     'category_id': choice('Select the category using its description and transaction evidence.', categories),
                     'refund': choice('Is this an explicitly evidenced refund of an earlier expense?', {'yes': 'Refund', 'no': 'Not a refund'}),
                 }
-                answers = {}
+                answers = {key: value for key, value in direct.items() if key != 'description'}
                 for name, question in row_questions.items():
                     questions = {identity + '.' + name: question}
                     validate_questions(questions)
@@ -207,7 +223,7 @@ def extract_transactions(pages, context, validator, settings, deadline, debug_lo
                 notes = ['Review OCR text and SystemOne choices against the original document.']
                 if page['method'] != 'csv':
                     notes.append('Automatic row detection may miss unusual or multi-column layouts; verify the transaction count.')
-                description = next((value for key, value in fields.items() if key.lower().strip() in ('description', 'memo', 'payee', 'merchant', 'details')), text)
+                description = direct['description'] if 'description' in direct else next((value for key, value in fields.items() if key.lower().strip() in ('description', 'memo', 'payee', 'merchant', 'details')), text)
                 if len(description) > 1000:
                     notes.append('Description truncated to 1000 characters; compare with original evidence.')
                 source_account, destination_account = None, None

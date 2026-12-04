@@ -11,7 +11,7 @@ import pytest
 from ocr_processor.app import create_app
 from ocr_processor.csv_documents import csv_rows
 from ocr_processor.schema import validate_schema
-from ocr_processor.transactions import amounts, dates, extract_transactions, validate_context
+from ocr_processor.transactions import amounts, dates, extract_transactions, sanitized_csv_values, validate_context
 from ocr_processor.errors import ServiceError
 from ocr_processor.worker import process
 
@@ -122,6 +122,62 @@ def test_csv_rows_mirrored_and_summary_preserved_until_decision(transaction_rank
     for request in state['requests'][1:]:
         assert 'text' not in request['state']['pages'][0]
         assert len(request['state']['candidates']) == 1
+
+
+@pytest.mark.parametrize('filename,header,skipped', [
+    ('statement-sanitized.csv', 'Memo,Amount,Description,Date,Balance', True),
+    ('SANITIZED-statement.CSV', 'Memo,Amount,Description,Date,Balance', True),
+    ('statement.csv', 'Memo,Amount,Description,Date,Balance', False),
+    ('statement-sanitized.csv', 'Memo,Amount,Description,Posted,Balance', False),
+    ('statement-sanitized.csv', 'Memo,Amount,description,Date,Balance', False),
+])
+def test_sanitized_csv_skips_only_date_and_amount_questions(transaction_ranker, filename, header, skipped):
+    settings, state = transaction_ranker
+    content = (header + '\nOther memo,-12.34,"Market, shop 99.00",2026-11-15,999.00\n').encode()
+    response = upload(settings, content, filename)
+    assert response.status_code == 200, response.json
+    row, = response.json['data']['transactions']
+    questions = [next(iter(call['questions'])) for call in state['requests']]
+    assert ('candidate_0001.date' not in questions) == skipped
+    assert ('candidate_0001.amount' not in questions) == skipped
+    assert {'account_id', 'candidate_0001.record_type', 'candidate_0001.direction',
+            'candidate_0001.counterparty_account_id', 'candidate_0001.category_id',
+            'candidate_0001.refund'} <= set(questions)
+    if skipped:
+        assert row['date'] == '2026-11-15'
+        assert row['amount'] == '12.34'
+        assert row['description'] == 'Market, shop 99.00'
+        assert len(state['requests']) == 6
+
+
+def test_sanitized_csv_invalid_cells_fall_back_per_field(transaction_ranker):
+    settings, state = transaction_ranker
+    response = upload(settings, b'Date,Description,Amount\n03/04/2026,Market,-12.34\n2026-11-15,Market,invalid\n', 'sanitized.csv')
+    assert response.status_code == 200, response.json
+    questions = [next(iter(call['questions'])) for call in state['requests']]
+    assert 'candidate_0001.date' in questions
+    assert 'candidate_0001.amount' not in questions
+    assert 'candidate_0002.date' not in questions
+    assert 'candidate_0002.amount' in questions
+    first, second = response.json['data']['transactions']
+    assert first['amount'] == '12.34'
+    assert second['date'] == '2026-11-15'
+    assert second['amount'] is None
+
+
+def test_sanitized_filename_does_not_skip_questions_for_non_csv_pages(transaction_ranker):
+    settings, state = transaction_ranker
+    pages = [dict(document=1, page=1, method='embedded', text='2026-11-15 Market 12.34')]
+    extract_transactions(pages, CONTEXT, validate_schema(SCHEMA), settings, time.monotonic() + 10,
+                         filenames=['sanitized.pdf'])
+    questions = [next(iter(call['questions'])) for call in state['requests']]
+    assert 'candidate_0001.date' in questions and 'candidate_0001.amount' in questions
+
+
+def test_sanitized_csv_values_preserve_decimal_precision_and_empty_descriptions():
+    fields = dict(Date='2026-11-15', Description='', Amount='-9007199254740993.12345678')
+    assert sanitized_csv_values(fields, 'sanitized.csv') == dict(
+        date='2026-11-15', description='', amount='9007199254740993.12345678')
 
 
 def test_receipt_image_total_is_one_transaction(transaction_ranker, tmp_path, monkeypatch):
